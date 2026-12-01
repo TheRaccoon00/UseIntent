@@ -11,9 +11,10 @@ export const BLUEPRINTS = {
     url: 'https://www.instagram.com',
     domain: 'instagram.com',
     iconName: 'instagram',
-    timeLimitMs: 15 * 60 * 1000,
+    timeLimitMs: 30 * 60 * 1000,
     blockExplore: true,
     blockReels: true,
+    showMessageBadge: true,
     native: true
   },
   tiktok: {
@@ -57,6 +58,7 @@ export const BLUEPRINTS = {
     iconName: 'linkedin',
     timeLimitMs: 15 * 60 * 1000,
     blockExplore: true, // Block Feed
+    showMessageBadge: true,
     native: true
   },
   reddit: {

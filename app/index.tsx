@@ -1,11 +1,38 @@
-import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Animated } from 'react-native';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, AppState } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useAppSettings } from '../hooks/useAppSettings';
-import { Swipeable, RectButton } from 'react-native-gesture-handler';
+import { getPlatformsLockStatus } from '../hooks/useSessionTimer';
+import MessageNotificationChecker, {
+  getSupportedMessageProvider,
+  loadCachedMessageCounts,
+} from '../components/MessageNotificationChecker';
+import ReanimatedSwipeable from 'react-native-gesture-handler/ReanimatedSwipeable';
+import Reanimated, { SharedValue, useAnimatedStyle, interpolate } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
+
+function RightDeleteAction({
+  drag,
+  onDelete,
+}: {
+  drag: SharedValue<number>;
+  onDelete: () => void;
+}) {
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: interpolate(drag.value, [-100, 0], [0, 100]) }],
+  }));
+
+  return (
+    <TouchableOpacity onPress={onDelete} style={styles.deleteAction}>
+      <Reanimated.View style={[styles.deleteActionContent, animatedStyle]}>
+        <Feather name="trash-2" size={24} color="#fff" />
+        <Text style={styles.deleteActionText}>Delete</Text>
+      </Reanimated.View>
+    </TouchableOpacity>
+  );
+}
 
 interface PlatformSettings {
   name: string;
@@ -14,6 +41,7 @@ interface PlatformSettings {
   timeLimitMs: number;
   blockExplore: boolean;
   blockReels: boolean;
+  showMessageBadge?: boolean;
   native: boolean;
   blueprintId?: string;
 }
@@ -21,8 +49,61 @@ interface PlatformSettings {
 export default function HomeHub() {
   const router = useRouter();
   const { platforms, loading, removePlatform } = useAppSettings();
+  const [lockedPlatforms, setLockedPlatforms] = useState<Record<string, boolean>>({});
+  const [messageCounts, setMessageCounts] = useState<Record<string, number>>({});
+  const [checkTrigger, setCheckTrigger] = useState(0);
+  const [forceCheckId, setForceCheckId] = useState<string | null>(null);
+  const lastOpenedPlatformRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    loadCachedMessageCounts().then((cached) => {
+      setMessageCounts(cached);
+    });
+  }, []);
+
+  const refreshLockStatuses = useCallback(async () => {
+    const statuses = await getPlatformsLockStatus(platforms);
+    setLockedPlatforms(statuses);
+  }, [platforms]);
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      getPlatformsLockStatus(platforms).then((statuses) => {
+        if (active) setLockedPlatforms(statuses);
+      });
+
+      const returnedFromId = lastOpenedPlatformRef.current;
+      lastOpenedPlatformRef.current = null;
+      setForceCheckId(returnedFromId);
+      setCheckTrigger((prev) => prev + 1);
+
+      return () => {
+        active = false;
+      };
+    }, [platforms])
+  );
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextAppState) => {
+      if (nextAppState === 'active') {
+        refreshLockStatuses();
+        setForceCheckId(null);
+        setCheckTrigger((prev) => prev + 1);
+      }
+    });
+    return () => subscription.remove();
+  }, [refreshLockStatuses]);
+
+  const handleCountUpdate = useCallback((id: string, count: number) => {
+    setMessageCounts((prev) => ({
+      ...prev,
+      [id]: count,
+    }));
+  }, []);
 
   const handleSelectPlatform = (id: string) => {
+    lastOpenedPlatformRef.current = id;
     router.push(`/browser/${id}`);
   };
 
@@ -37,25 +118,6 @@ export default function HomeHub() {
   const handleDelete = async (id: string) => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     await removePlatform(id);
-  };
-
-  const renderRightActions = (progress: any, dragX: any, id: string) => {
-    const trans = dragX.interpolate({
-      inputRange: [-100, 0],
-      outputRange: [0, 100],
-    });
-
-    return (
-      <TouchableOpacity 
-        onPress={() => handleDelete(id)}
-        style={styles.deleteAction}
-      >
-        <Animated.View style={[styles.deleteActionContent, { transform: [{ translateX: trans }] }]}>
-          <Feather name="trash-2" size={24} color="#fff" />
-          <Text style={styles.deleteActionText}>Delete</Text>
-        </Animated.View>
-      </TouchableOpacity>
-    );
   };
 
   if (loading) return null;
@@ -80,33 +142,66 @@ export default function HomeHub() {
       <ScrollView contentContainerStyle={styles.scrollContent}>
         <Text style={styles.subtitle}>Choose your platform to browse mindfully.</Text>
         
-        {(Object.entries(platforms) as [string, PlatformSettings][]).map(([id, platform]) => (
-          <Swipeable
-            key={id}
-            renderRightActions={(progress, dragX) => renderRightActions(progress, dragX, id)}
-            friction={2}
-            rightThreshold={40}
-          >
-            <TouchableOpacity 
-              style={styles.platformCard}
-              onPress={() => handleSelectPlatform(id)}
-              activeOpacity={0.7}
+        {(Object.entries(platforms) as [string, PlatformSettings][]).map(([id, platform]) => {
+          const isLocked = Boolean(lockedPlatforms[id]);
+          const supportsMessageBadge = Boolean(getSupportedMessageProvider(id, platform));
+          const messageCount =
+            supportsMessageBadge && platform.showMessageBadge !== false
+              ? messageCounts[id] || 0
+              : 0;
+          return (
+            <ReanimatedSwipeable
+              key={id}
+              renderRightActions={(_progress, drag) => (
+                <RightDeleteAction drag={drag} onDelete={() => handleDelete(id)} />
+              )}
+              friction={2}
+              rightThreshold={40}
             >
-              <View style={[styles.iconContainer, { backgroundColor: '#F2F2F7' }]}>
-                <Feather 
-                  name={(platform.iconName || 'globe') as any} 
-                  size={32} 
-                  color="#1c1c1e" 
-                />
-              </View>
-              <View style={styles.platformInfo}>
-                <Text style={styles.platformName}>{platform.name}</Text>
-                <Text style={styles.platformDesc}>Controlled browsing with highlights.</Text>
-              </View>
-              <Feather name="chevron-right" size={24} color="#C7C7CC" />
-            </TouchableOpacity>
-          </Swipeable>
-        ))}
+              <TouchableOpacity 
+                style={[styles.platformCard, isLocked && styles.platformCardLocked]}
+                onPress={() => handleSelectPlatform(id)}
+                activeOpacity={0.7}
+              >
+                <View style={[styles.iconContainer, { backgroundColor: '#F2F2F7' }]}>
+                  <Feather 
+                    name={(platform.iconName || 'globe') as any} 
+                    size={32} 
+                    color={isLocked ? '#8E8E93' : '#1c1c1e'} 
+                  />
+                  {messageCount > 0 && (
+                    <View
+                      style={[
+                        styles.messageBadge,
+                        { borderColor: isLocked ? '#F9F9FB' : '#fff' },
+                      ]}
+                    >
+                      <Text style={styles.messageBadgeText}>
+                        {messageCount > 99 ? '99+' : String(messageCount)}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+                <View style={styles.platformInfo}>
+                  <Text style={[styles.platformName, isLocked && styles.platformNameLocked]} numberOfLines={1}>
+                    {platform.name}
+                  </Text>
+                  <Text style={styles.platformDesc} numberOfLines={1}>
+                    {isLocked ? 'Daily limit reached' : 'Controlled browsing with highlights.'}
+                  </Text>
+                </View>
+                {isLocked ? (
+                  <View style={styles.lockedBadge}>
+                    <Feather name="lock" size={12} color="#FF3B30" />
+                    <Text style={styles.lockedBadgeText}>{"Time's Up"}</Text>
+                  </View>
+                ) : (
+                  <Feather name="chevron-right" size={24} color="#C7C7CC" />
+                )}
+              </TouchableOpacity>
+            </ReanimatedSwipeable>
+          );
+        })}
 
         <View style={styles.infoBox}>
           <Feather name="shield" size={20} color="#8E8E93" style={{ marginRight: 12 }} />
@@ -115,6 +210,13 @@ export default function HomeHub() {
           </Text>
         </View>
       </ScrollView>
+
+      <MessageNotificationChecker
+        platforms={platforms}
+        checkTrigger={checkTrigger}
+        forceCheckId={forceCheckId}
+        onCountUpdate={handleCountUpdate}
+      />
     </SafeAreaView>
   );
 }
@@ -175,6 +277,11 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
     elevation: 2,
   },
+  platformCardLocked: {
+    backgroundColor: '#F9F9FB',
+    borderColor: '#E9E9EB',
+    shadowOpacity: 0.02,
+  },
   iconContainer: {
     width: 60,
     height: 60,
@@ -182,9 +289,31 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: 16,
+    position: 'relative',
+  },
+  messageBadge: {
+    position: 'absolute',
+    bottom: -4,
+    right: -4,
+    minWidth: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#FF3B30',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 5,
+    borderWidth: 2,
+    borderColor: '#fff',
+  },
+  messageBadgeText: {
+    color: '#fff',
+    fontSize: 11,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   platformInfo: {
     flex: 1,
+    marginRight: 8,
   },
   platformName: {
     fontSize: 18,
@@ -192,9 +321,26 @@ const styles = StyleSheet.create({
     color: '#1c1c1e',
     marginBottom: 4,
   },
+  platformNameLocked: {
+    color: '#8E8E93',
+  },
   platformDesc: {
     fontSize: 14,
     color: '#8E8E93',
+  },
+  lockedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#FEECEB',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+  },
+  lockedBadgeText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FF3B30',
   },
   deleteAction: {
     backgroundColor: '#FF3B30',

@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { View, StyleSheet, Text, TouchableOpacity } from 'react-native';
+import { View, StyleSheet, Text, TouchableOpacity, Modal } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -15,7 +15,7 @@ export default function BrowserScreen() {
   const router = useRouter();
   const { platforms, loading } = useAppSettings();
   const insets = useSafeAreaInsets();
-  const webViewRef = useRef(null);
+  const webViewRef = useRef<any>(null);
   const [scrollLimitReached, setScrollLimitReached] = useState(false);
 
   // Get current platform config
@@ -33,8 +33,26 @@ export default function BrowserScreen() {
     }
   };
 
+  const handleRefresh = () => {
+    if (webViewRef.current) {
+      webViewRef.current.reload();
+    }
+  };
+
+  const handleCloseApp = () => {
+    setScrollLimitReached(false);
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/');
+    }
+  };
+
   const handleBypassScrollLimit = () => {
     setScrollLimitReached(false);
+    if (webViewRef.current) {
+      webViewRef.current.injectJavaScript('window.__resetScrollLimit && window.__resetScrollLimit(); true;');
+    }
   };
 
   if (loading || !platform) return null;
@@ -59,6 +77,7 @@ export default function BrowserScreen() {
       <TopNavigation 
         title={platform.name}
         onNavigate={handleNavigate} 
+        onRefresh={handleRefresh}
         onLock={lockNow} 
         formatTimeRemaining={formatTimeRemaining} 
         onBack={() => router.back()}
@@ -72,32 +91,38 @@ export default function BrowserScreen() {
           insets={insets}
           onScrollLimit={() => setScrollLimitReached(true)}
         />
-
-        {scrollLimitReached && (
-          <View style={styles.overlayModal}>
-            <View style={styles.modalContent}>
-              <Text style={styles.modalTitle}>Excessive Scrolling Detected</Text>
-              <Text style={styles.modalSubtitle}>
-                Why are you just scrolling aimlessly? Is this really what you want to be doing right now?
-              </Text>
-              
-              <TouchableOpacity 
-                style={styles.primaryButton} 
-                onPress={lockNow}
-              >
-                <Text style={styles.primaryButtonText}>You're right, close app.</Text>
-              </TouchableOpacity>
-              
-              <TouchableOpacity 
-                style={styles.secondaryButton} 
-                onPress={handleBypassScrollLimit}
-              >
-                <Text style={styles.secondaryButtonText}>I need to continue</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        )}
       </View>
+
+      <Modal
+        visible={scrollLimitReached}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => {}}
+      >
+        <View style={styles.overlayModal}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>Excessive Scrolling Detected</Text>
+            <Text style={styles.modalSubtitle}>
+              Why are you just scrolling aimlessly? Is this really what you want to be doing right now?
+            </Text>
+            
+            <TouchableOpacity 
+              style={styles.primaryButton} 
+              onPress={handleCloseApp}
+            >
+              <Text style={styles.primaryButtonText}>Close app</Text>
+            </TouchableOpacity>
+            
+            <TouchableOpacity 
+              style={styles.secondaryButton} 
+              onPress={handleBypassScrollLimit}
+            >
+              <Text style={styles.secondaryButtonText}>Continue</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -137,12 +162,11 @@ const styles = StyleSheet.create({
     lineHeight: 24,
   },
   overlayModal: {
-    ...StyleSheet.absoluteFillObject,
+    flex: 1,
     backgroundColor: 'rgba(0,0,0,0.85)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 24,
-    zIndex: 10,
   },
   modalContent: {
     backgroundColor: '#fff',

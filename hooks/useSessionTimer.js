@@ -7,6 +7,56 @@ const getTodayString = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
+export async function getPlatformsLockStatus(platforms = {}) {
+  const entries = Object.entries(platforms);
+  if (entries.length === 0) return {};
+
+  const today = getTodayString();
+  const todayDateString = new Date().toDateString();
+  const keys = entries.map(([id]) => `@session_${id}`);
+
+  try {
+    const pairs = await AsyncStorage.multiGet(keys);
+    const statuses = {};
+
+    pairs.forEach(([, raw], index) => {
+      const [id, platform] = entries[index];
+      const dailyLimitMs = platform?.timeLimitMs || 15 * 60 * 1000;
+
+      if (!raw) {
+        statuses[id] = false;
+        return;
+      }
+
+      try {
+        const parsed = JSON.parse(raw);
+        const savedDate = parsed.date;
+
+        if (savedDate !== today && savedDate !== todayDateString) {
+          statuses[id] = false;
+          return;
+        }
+
+        let currentUsed = 0;
+        if (typeof parsed.usedTimeMs === 'number') {
+          currentUsed = parsed.usedTimeMs;
+        } else if (typeof parsed.timeRemaining === 'number' && typeof parsed.dailyLimitMs === 'number') {
+          currentUsed = Math.max(0, parsed.dailyLimitMs - parsed.timeRemaining);
+        }
+
+        statuses[id] = currentUsed >= dailyLimitMs || (currentUsed === 0 && Boolean(parsed.isLocked));
+      } catch {
+        statuses[id] = false;
+      }
+    });
+
+    return statuses;
+  } catch (e) {
+    console.error('Failed to load lock statuses', e);
+    return {};
+  }
+}
+
 export function useSessionTimer(platform = 'instagram', dailyLimitMs = 15 * 60 * 1000) {
   const [usedTimeMs, setUsedTimeMs] = useState(0);
   const [isLocked, setIsLocked] = useState(false);

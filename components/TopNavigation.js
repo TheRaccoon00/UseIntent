@@ -3,7 +3,7 @@ import { View, Text, TouchableOpacity, StyleSheet, Platform, StatusBar } from 'r
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 
-export default function TopNavigation({ title = 'UseIntent', onNavigate, onLock, formatTimeRemaining, onBack }) {
+export default function TopNavigation({ title = 'UseIntent', onNavigate, onRefresh, onLock, formatTimeRemaining, onBack }) {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <View style={styles.container}>
@@ -20,7 +20,22 @@ export default function TopNavigation({ title = 'UseIntent', onNavigate, onLock,
         </View>
 
         <View style={styles.navRow}>
-            <TouchableOpacity style={[styles.navItem, styles.lockItem]} onPress={onLock}>
+            {onRefresh && (
+              <TouchableOpacity
+                style={[styles.navItem, styles.refreshItem]}
+                onPress={onRefresh}
+                accessibilityLabel="Actualiser"
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 4 }}
+              >
+                  <Feather name="refresh-cw" size={15} color="#1c1c1e" />
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity
+              style={[styles.navItem, styles.lockItem]}
+              onPress={onLock}
+              accessibilityLabel="Time's Up"
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 6 }}
+            >
                 <Feather name="lock" size={16} color="#fff" />
             </TouchableOpacity>
         </View>
@@ -69,9 +84,18 @@ const styles = StyleSheet.create({
   navRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 10,
   },
   navItem: {
     padding: 4,
+  },
+  refreshItem: {
+    backgroundColor: '#f2f2f7',
+    borderRadius: 14,
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   lockItem: {
     backgroundColor: '#1c1c1e',

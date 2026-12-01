@@ -156,16 +156,39 @@ const getInjectedJS = (platform = {}) => {
   });
   observer.observe(document.body, { childList: true, subtree: true });
 
-  let maxScrollY = 0;
-  window.addEventListener('scroll', () => {
-    if (window.scrollY > maxScrollY) {
-      maxScrollY = window.scrollY;
-      if (maxScrollY > 8000) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'SCROLL_LIMIT_REACHED' }));
-        maxScrollY = 0;
+  if (!window.__useIntentScrollTrackingInitialized) {
+    window.__useIntentScrollTrackingInitialized = true;
+    const SCROLL_LIMIT_PX = 8000;
+    const getScrollY = () => Math.max(0, window.scrollY || window.pageYOffset || document.documentElement.scrollTop || 0);
+    let lastScrollY = getScrollY();
+    let downwardDistance = 0;
+    let scrollLimitPaused = false;
+
+    window.__resetScrollLimit = () => {
+      lastScrollY = getScrollY();
+      downwardDistance = 0;
+      scrollLimitPaused = false;
+    };
+
+    window.addEventListener('scroll', () => {
+      const currentY = getScrollY();
+      const delta = currentY - lastScrollY;
+      lastScrollY = currentY;
+
+      if (scrollLimitPaused) return;
+
+      if (delta > 0) {
+        downwardDistance += delta;
+        if (downwardDistance >= SCROLL_LIMIT_PX) {
+          downwardDistance = 0;
+          scrollLimitPaused = true;
+          window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'SCROLL_LIMIT_REACHED' }));
+        }
+      } else if (delta < 0) {
+        downwardDistance = Math.max(0, downwardDistance + delta);
       }
-    }
-  }, { passive: true });
+    }, { passive: true });
+  }
 
   return true;
 })();
